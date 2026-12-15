@@ -918,7 +918,7 @@ describe("scenario 12: two documents", () => {
   const docA = Array.from({ length: 20 }, (_, i) => `Document A, paragraph ${i + 1}.`).join("\n\n");
   const docB = Array.from({ length: 20 }, (_, i) => `Document B, paragraph ${i + 1}.`).join("\n\n");
 
-  it("share one pending set and one refresh, with never more than 4 requests in flight", async () => {
+  it("share one pending set and its refreshes, with never more than 4 requests in flight", async () => {
     const s = scenario();
     await s.setDisplayMode("bilingual");
     const refreshesBefore = s.refreshes;
@@ -928,7 +928,8 @@ describe("scenario 12: two documents", () => {
 
     expect(s.sent).toHaveLength(10);
     expect(s.maxInFlight).toBe(4);
-    expect(s.refreshes - refreshesBefore).toBe(1);
+    // One refresh when the first 24 Blocks of the shared run are in, one when it ends.
+    expect(s.refreshes - refreshesBefore).toBe(2);
     expect(s.render("file:///a.md", docA)).toContain("译 Document A, paragraph 20.");
     expect(s.render("untitled:Untitled-1", docB)).toContain("译 Document B, paragraph 20.");
   });
@@ -1310,6 +1311,49 @@ describe("markdownTwain.persistentCache", () => {
       "brief",
       "translation",
     ]);
+  });
+});
+
+describe("long documents", () => {
+  const paragraphs = (count: number) =>
+    Array.from({ length: count }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n");
+
+  it("refresh once the first 24 Blocks are in, so the top shows before the run ends", async () => {
+    const s = scenario({ settings: { maxConcurrentRequests: 16 } });
+    const doc = paragraphs(100);
+    await s.setDisplayMode("bilingual");
+    const refreshesBefore = s.refreshes;
+    s.render(DOC, doc);
+    // The brief, then the first 16 batches.
+    await s.advance(QUIET_MS + LATENCY_MS * 2);
+    expect(s.refreshes - refreshesBefore).toBe(1);
+    expect(s.twain.status.kind).toBe("translating");
+    const early = s.render(DOC, doc);
+    expect(early).toContain("译 Paragraph 1.");
+    expect(early).not.toContain("译 Paragraph 100.");
+
+    await s.settle();
+    expect(s.refreshes - refreshesBefore).toBe(2);
+    expect(s.render(DOC, doc)).toContain("译 Paragraph 100.");
+    expect(s.sent).toHaveLength(25);
+  });
+
+  it("refresh at most every 30 seconds after that, while a fifth of the Blocks is pending", async () => {
+    const latencyMs = 20_000;
+    const s = scenario({ latencyMs, settings: { maxConcurrentRequests: 16 } });
+    await s.setDisplayMode("bilingual");
+    const refreshesBefore = s.refreshes;
+    s.render(DOC, paragraphs(200));
+    // 50 batches land in waves of 16, 16, 16 and 2, one every 20 seconds after the brief.
+    await s.advance(QUIET_MS + latencyMs * 2);
+    expect(s.refreshes - refreshesBefore).toBe(1);
+    await s.advance(29_999);
+    expect(s.refreshes - refreshesBefore).toBe(1);
+    await s.advance(1);
+    expect(s.refreshes - refreshesBefore).toBe(2);
+    // The third wave leaves less than a fifth pending, so the next refresh is the final one.
+    await s.settle();
+    expect(s.refreshes - refreshesBefore).toBe(3);
   });
 });
 

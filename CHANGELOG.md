@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A long document shows its translations before every Block is done: the preview refreshes once the first 24 Blocks are in, then at most every 30 seconds. Shorter documents still refresh once, at the end.
+
 ## 0.4.0
 
 - `markdownTwain.persistentCache` keeps the Translation cache on disk across reloads (off by default; turning it on saves the current session's cache and turning it off deletes the file). **markdown-twain: Clear Translation Cache** clears cached translations and Document briefs across windows.

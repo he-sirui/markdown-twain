@@ -28,6 +28,14 @@ class EmptyBriefError extends Error {}
 
 /** How long after the last render the latest misses are sent. */
 export const QUIET_MS = 1000;
+/**
+ * A long run refreshes the preview before it ends, once this many Blocks have landed. Every
+ * refresh reloads the whole preview, so a run refreshes rarely; the first one shows the top of
+ * the document, where reading starts.
+ */
+const EARLY_REFRESH_BLOCKS = 24;
+/** After its early refresh, a run refreshes at most this often, while a fifth of its Blocks is pending. */
+const MID_RUN_REFRESH_MS = 30_000;
 /** Blocks per request, at most. */
 const MAX_BATCH_BLOCKS = 4;
 /** Characters of Block text per request, at most, unless a single Block is longer. */
@@ -177,6 +185,10 @@ interface Run {
   blocksLanded: number;
   /** Blocks failed since the run started or the last retry. */
   blocksFailed: number;
+  /** When the run last refreshed the preview before ending; unset until its early refresh. */
+  refreshedAt?: number;
+  /** The pending mid-run refresh. */
+  refreshTimer?: unknown;
 }
 
 export function createTranslation(deps: TranslationDeps): TranslationExecution {
@@ -430,6 +442,32 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
     }
   }
 
+  /** Shows what has landed while a long run goes on: early, then at most every MID_RUN_REFRESH_MS. */
+  function refreshMidRun(current: Run): void {
+    if (current.refreshTimer !== undefined) return;
+    if (current.refreshedAt === undefined) {
+      if (current.blocksLanded < EARLY_REFRESH_BLOCKS) return;
+      current.refreshedAt = deps.clock.now();
+      deps.refresh();
+      return;
+    }
+    if (!mostlyPending(current)) return;
+    current.refreshTimer = deps.clock.setTimeout(
+      () => {
+        current.refreshTimer = undefined;
+        if (current !== run || !mostlyPending(current)) return;
+        current.refreshedAt = deps.clock.now();
+        deps.refresh();
+      },
+      Math.max(0, current.refreshedAt + MID_RUN_REFRESH_MS - deps.clock.now()),
+    );
+  }
+
+  function stopMidRunRefresh(current: Run): void {
+    if (current.refreshTimer !== undefined) deps.clock.clearTimeout(current.refreshTimer);
+    current.refreshTimer = undefined;
+  }
+
   /** After a request's results are recorded: ends the run once nothing is pending. */
   function landed(current: Run): void {
     if (current !== run) return;
@@ -437,9 +475,11 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
       pump(current);
       updateStatus();
       saveSoon();
+      refreshMidRun(current);
       return;
     }
     run = undefined;
+    stopMidRunRefresh(current);
     failuresSinceRetry.total += current.blocksTotal;
     deps.refresh();
     save();
@@ -661,6 +701,7 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
     if (current !== run) return;
     halted = classified;
     run = undefined;
+    stopMidRunRefresh(current);
     stopQuietPeriod();
     current.controller.abort();
     deps.refresh();
@@ -671,6 +712,7 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
 
   function abortRun(): void {
     run?.controller.abort();
+    if (run) stopMidRunRefresh(run);
     run = undefined;
     latestRenders.clear();
     stopQuietPeriod();
@@ -771,6 +813,11 @@ function maxInFlightOf(settings: Settings): number {
 }
 
 /** A Block's raw inline Markdown under a translation context that covers its whole request. */
+/** Whether at least a fifth of the run's Blocks is still pending. */
+function mostlyPending(run: Run): boolean {
+  return run.blocksTotal - run.blocksLanded >= run.blocksTotal / 5;
+}
+
 function cacheKeyOf(context: Pick<TranslationContext, "key">, content: string): string {
   return `${context.key}\n${content}`;
 }
