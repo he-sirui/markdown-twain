@@ -18,6 +18,7 @@ import {
   translationContext,
 } from "./request.ts";
 import { resolveTargetLanguage } from "./target-language.ts";
+import { needsRequest } from "./target-script.ts";
 
 export type DisplayMode = "originalOnly" | "bilingual" | "translationOnly";
 /** Why translation can't start or stopped, and the action that fixes it. */
@@ -276,7 +277,8 @@ export function createTranslation(deps: TranslationDeps): TranslationExecution {
     const cacheKey = context && cacheKeyOf(context, rawBlockMarkdown);
     const entry = cacheKey === undefined ? undefined : cache.get(cacheKey);
     const hasFailed = cacheKey !== undefined && failed.has(cacheKey);
-    if (render) {
+    // A Block that needs no request renders as its source, as if the model had answered with the sentinel.
+    if (render && needsRequest(rawBlockMarkdown, render.base.targetTag)) {
       const input = requestInput(rawBlockMarkdown);
       render.blocks.set(rawBlockMarkdown, input);
       if (entry === undefined && !hasFailed) render.misses.set(rawBlockMarkdown, input);
