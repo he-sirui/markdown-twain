@@ -33,6 +33,13 @@ it.each([
   expect(setting).toMatchObject({ scope: "application", default: defaultValue });
 });
 
+it("links the Clear Translation Cache command and discloses disk storage in persistentCache's setting", () => {
+  const description =
+    manifest.contributes.configuration.properties["markdownTwain.persistentCache"].markdownDescription;
+  expect(description).toContain("source text");
+  expect(description).toContain("command:markdownTwain.clearCache");
+});
+
 it("colors translations in the preview with the contributed theme color", () => {
   const [{ id }] = manifest.contributes.colors;
   expect(id).toBe(TRANSLATION_COLOR);
